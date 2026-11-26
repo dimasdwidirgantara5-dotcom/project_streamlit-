@@ -21,6 +21,131 @@ st.set_page_config(
 )
 
 # ==================================================
+# 2B. STYLE / TAMPILAN (CSS KUSTOM)
+# ==================================================
+st.markdown(
+    """
+    <style>
+    :root {
+        --navy: #1E293B;
+        --muted: #64748B;
+        --border: #E2E8F0;
+        --sidebar-bg: #E6EEFB;
+        --nav-active: #C9DAF8;
+    }
+
+    /* Area utama */
+    .block-container {
+        padding-top: 3.5rem;
+        max-width: 1200px;
+    }
+
+    /* Judul halaman */
+    .stApp h1 {
+        font-size: 3.2rem;
+        font-weight: 800;
+        color: var(--navy);
+        letter-spacing: -0.5px;
+    }
+    .stApp h2, .stApp h3 {
+        color: var(--navy);
+        font-weight: 700;
+    }
+    [data-testid="stCaptionContainer"] {
+        font-size: 1.05rem;
+        color: var(--muted);
+    }
+
+    /* Sidebar */
+    [data-testid="stSidebar"] {
+        background-color: var(--sidebar-bg);
+        border-right: 1px solid #D5E0F5;
+    }
+    [data-testid="stSidebarNavSeparator"] {
+        display: none;
+    }
+    [data-testid="stNavSectionHeader"] {
+        color: var(--navy);
+        font-size: 1.05rem;
+        margin-top: 0.8rem;
+    }
+    [data-testid="stSidebarNavLink"] {
+        border-radius: 10px;
+        padding: 0.45rem 0.75rem;
+        color: var(--navy);
+    }
+    [data-testid="stSidebarNavLink"][aria-current="page"] {
+        background-color: var(--nav-active);
+        font-weight: 600;
+    }
+    [data-testid="stSidebar"] hr {
+        border-color: #C5D3EE;
+    }
+    [data-testid="stSidebar"] [data-testid="stCaptionContainer"] {
+        font-size: 0.95rem;
+        line-height: 1.7;
+    }
+
+    /* Kartu metrik */
+    [data-testid="stMetric"] {
+        background-color: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 1.2rem 1.5rem;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+    }
+    [data-testid="stMetricLabel"] {
+        color: var(--navy);
+        font-size: 1.05rem;
+    }
+    [data-testid="stMetricValue"] {
+        color: var(--navy);
+        font-size: 2.6rem;
+        font-weight: 500;
+    }
+
+    /* Kartu alur pengerjaan */
+    .step-card {
+        background-color: #FFFFFF;
+        border: 1px solid var(--border);
+        border-radius: 18px;
+        padding: 1.4rem 1.5rem;
+        min-height: 190px;
+        box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
+    }
+    .step-card h4 {
+        margin: 0 0 0.9rem 0;
+        font-size: 1.1rem;
+        font-weight: 700;
+        color: var(--navy);
+    }
+    .step-card p {
+        margin: 0;
+        font-size: 1.05rem;
+        line-height: 1.6;
+        color: var(--navy);
+    }
+    </style>
+    """,
+    unsafe_allow_html=True
+)
+
+
+def kartu_langkah(judul, isi):
+    """Menampilkan kartu langkah bergaya card (dipakai di Beranda)."""
+    st.markdown(
+        f"""
+        <div class="step-card">
+            <h4>{judul}</h4>
+            <p>{isi}</p>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+
+
+# ==================================================
 # 3. MEMBACA DATASET
 # ==================================================
 NAMA_FILE = "Wholesale customers data.csv"
@@ -40,51 +165,27 @@ def load_default_data():
 df = load_default_data()
 
 # ==================================================
-# 4. SIDEBAR DAN NAVIGASI
-# ==================================================
-
-st.sidebar.title("📊 Wholesale Customer")
-st.sidebar.write("Implementasi Streamlit BAB 1–2")
-
-menu = st.sidebar.radio(
-    "Pilih Menu:",
-    [
-        "Beranda",
-        "Dasar dan Elemen Teks",
-        "Menampilkan Data",
-        "Menampilkan Grafik",
-        "Input dan Interaksi",
-        "Media",
-        "Layout dan Container",
-        "Control Flow",
-        "Tentang Dataset"
-    ]
-)
-
-# ==================================================
 # 5. BERANDA
 # ==================================================
 
-if menu == "Beranda":
+def halaman_beranda():
 
     st.title("Wholesale Customer Analysis")
-    st.subheader("Implementasi Machine Learning Berbasis Web")
+    st.caption("Implementasi Machine Learning berbasis web dengan Streamlit")
 
     st.write(
         """
         Aplikasi ini merupakan implementasi dasar framework
-        Streamlit menggunakan Wholesale Customer Dataset.
-
+        **Streamlit** menggunakan *Wholesale Customer Dataset*.
         Dataset ini berisi informasi pengeluaran pelanggan
-        grosir pada beberapa kategori produk.
+        grosir pada beberapa kategori produk, mulai dari produk
+        segar, susu, hingga deterjen dan kertas.
         """
     )
 
-    st.divider()
-
     if df is not None:
 
-        col1, col2, col3 = st.columns(3)
+        col1, col2, col3, col4 = st.columns(4)
 
         with col1:
             st.metric("Jumlah Data", f"{len(df):,}")
@@ -95,6 +196,45 @@ if menu == "Beranda":
         with col3:
             st.metric("Data Kosong", int(df.isnull().sum().sum()))
 
+        with col4:
+            st.metric("Data Duplikat", int(df.duplicated().sum()))
+
+        st.divider()
+
+        st.header("Alur pengerjaan")
+
+        k1, k2, k3, k4 = st.columns(4)
+
+        with k1:
+            kartu_langkah(
+                "1. Dataset",
+                f"Karakteristik data: {len(df):,} baris, "
+                f"{len(df.columns)} kolom, pengeluaran pelanggan grosir."
+            )
+
+        with k2:
+            kartu_langkah(
+                "2. Elemen & Data",
+                "Elemen teks, tabel, dataframe, dan data editor "
+                "untuk menampilkan data."
+            )
+
+        with k3:
+            kartu_langkah(
+                "3. Visualisasi",
+                "Grafik Plotly, Matplotlib, dan Altair untuk "
+                "mengeksplorasi pengeluaran pelanggan."
+            )
+
+        with k4:
+            kartu_langkah(
+                "4. Interaksi",
+                "Widget input, layout, dan control flow untuk "
+                "membuat aplikasi yang interaktif."
+            )
+
+        st.divider()
+
         st.subheader("Preview Dataset")
         st.dataframe(df.head(10), use_container_width=True)
 
@@ -104,11 +244,12 @@ if menu == "Beranda":
             "Letakkan file CSV di folder yang sama dengan app.py."
         )
 
+
 # ==================================================
 # 6. DASAR DAN ELEMEN TEKS
 # ==================================================
 
-elif menu == "Dasar dan Elemen Teks":
+def halaman_dasar_teks():
 
     st.title("Dasar dan Elemen Teks Streamlit")
 
@@ -151,7 +292,7 @@ elif menu == "Dasar dan Elemen Teks":
 # 7. MENAMPILKAN DATA
 # ==================================================
 
-elif menu == "Menampilkan Data":
+def halaman_menampilkan_data():
 
     st.title("Menampilkan Wholesale Customer Dataset")
 
@@ -209,7 +350,7 @@ elif menu == "Menampilkan Data":
 # 8. MENAMPILKAN GRAFIK
 # ==================================================
 
-elif menu == "Menampilkan Grafik":
+def halaman_grafik():
 
     st.title("Visualisasi Wholesale Customer Dataset")
 
@@ -322,7 +463,7 @@ elif menu == "Menampilkan Grafik":
 # 9. INPUT DAN INTERAKSI
 # ==================================================
 
-elif menu == "Input dan Interaksi":
+def halaman_input():
 
     st.title("Input dan Interaksi Streamlit")
 
@@ -515,7 +656,7 @@ elif menu == "Input dan Interaksi":
 # 10. MEDIA
 # ==================================================
 
-elif menu == "Media":
+def halaman_media():
 
     st.title("Penggunaan Media pada Streamlit")
 
@@ -567,7 +708,7 @@ elif menu == "Media":
 # 11. LAYOUT DAN CONTAINER
 # ==================================================
 
-elif menu == "Layout dan Container":
+def halaman_layout():
 
     st.title("Layout dan Container Streamlit")
 
@@ -651,7 +792,7 @@ elif menu == "Layout dan Container":
 # 12. CONTROL FLOW
 # ==================================================
 
-elif menu == "Control Flow":
+def halaman_control_flow():
 
     st.title("Control Flow Streamlit")
 
@@ -737,7 +878,7 @@ elif menu == "Control Flow":
 # 13. TENTANG DATASET
 # ==================================================
 
-elif menu == "Tentang Dataset":
+def halaman_tentang_dataset():
 
     st.title("Tentang Wholesale Customer Dataset")
 
@@ -794,11 +935,43 @@ elif menu == "Tentang Dataset":
         )
 
 # ==================================================
-# 14. FOOTER
+# 14. NAVIGASI SIDEBAR DAN FOOTER
 # ==================================================
+
+halaman = st.navigation(
+    {
+        "Pengantar": [
+            st.Page(halaman_beranda, title="Beranda",
+                    icon=":material/home:", default=True),
+            st.Page(halaman_tentang_dataset, title="Tentang Dataset",
+                    icon=":material/database:"),
+        ],
+        "Data & Visualisasi": [
+            st.Page(halaman_menampilkan_data, title="Menampilkan Data",
+                    icon=":material/table_chart:"),
+            st.Page(halaman_grafik, title="Menampilkan Grafik",
+                    icon=":material/bar_chart:"),
+        ],
+        "Dasar Streamlit": [
+            st.Page(halaman_dasar_teks, title="Dasar dan Elemen Teks",
+                    icon=":material/text_fields:"),
+            st.Page(halaman_input, title="Input dan Interaksi",
+                    icon=":material/touch_app:"),
+            st.Page(halaman_media, title="Media",
+                    icon=":material/perm_media:"),
+            st.Page(halaman_layout, title="Layout dan Container",
+                    icon=":material/dashboard:"),
+            st.Page(halaman_control_flow, title="Control Flow",
+                    icon=":material/account_tree:"),
+        ],
+    }
+)
 
 st.sidebar.divider()
 
 st.sidebar.caption(
-    "Implementasi Streamlit | Wholesale Customer Dataset"
+    "Tugas Machine Learning - Kelompok 4 "
+    "Informatika, Universitas Pamulang"
 )
+
+halaman.run()
