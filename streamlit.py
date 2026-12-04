@@ -10,6 +10,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import plotly.express as px
+import plotly.graph_objects as go
 import streamlit as st
 from sklearn import preprocessing
 from sklearn.cluster import KMeans
@@ -24,10 +25,11 @@ from sklearn.metrics import (
 )
 from sklearn.model_selection import train_test_split
 from sklearn.naive_bayes import GaussianNB
-from sklearn.svm import SVC
-from sklearn.tree import DecisionTreeClassifier
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
+from sklearn.tree import DecisionTreeClassifier
+
 # ==================================================
 # 2. KONFIGURASI HALAMAN
 # ==================================================
@@ -109,17 +111,17 @@ st.markdown(
         background-color: #FFFFFF;
         border: 1px solid var(--border);
         border-radius: 18px;
-        padding: 1.2rem 1.5rem;
+        padding: 1.1rem 1.3rem;
         box-shadow: 0 1px 4px rgba(15, 23, 42, 0.05);
     }
     [data-testid="stMetricLabel"] {
         color: var(--navy);
-        font-size: 1.05rem;
+        font-size: 0.98rem;
     }
     [data-testid="stMetricValue"] {
         color: var(--navy);
-        font-size: 2.6rem;
-        font-weight: 500;
+        font-size: 2.1rem;
+        font-weight: 600;
     }
 
     /* Kartu alur pengerjaan */
@@ -160,6 +162,8 @@ def kartu_langkah(judul, isi):
         """,
         unsafe_allow_html=True,
     )
+
+
 # ==================================================
 # 3. MEMBACA DATASET
 # ==================================================
@@ -264,6 +268,75 @@ def latih_model_klasifikasi(data: pd.DataFrame, jenis_model: str):
 
 
 @st.cache_resource
+def evaluasi_rentang_k(
+    data: pd.DataFrame, k_max: int = 8, metode_scaling: str = "Normalisasi L2"
+):
+    """Menghitung Inertia (Elbow Method) dan Silhouette Score untuk K = 2 sampai k_max."""
+    X = data[FITUR_PENGELUARAN].copy()
+    X_train, _ = train_test_split(X, test_size=0.3, random_state=0)
+
+    if metode_scaling == "Normalisasi L2":
+        X_proc = preprocessing.normalize(X_train)
+    else:
+        X_proc = StandardScaler().fit_transform(X_train)
+
+    rentang_k = list(range(2, k_max + 1))
+    daftar_inertia = []
+    daftar_silhouette = []
+
+    for k in rentang_k:
+        km_temp = KMeans(n_clusters=k, random_state=0, n_init="auto").fit(X_proc)
+        daftar_inertia.append(float(km_temp.inertia_))
+        daftar_silhouette.append(
+            float(silhouette_score(X_proc, km_temp.labels_, metric="euclidean"))
+        )
+
+    # Deteksi titik siku (Elbow) menggunakan jarak tegak lurus maksimum
+    p1 = np.array([rentang_k[0], daftar_inertia[0]], dtype=float)
+    p2 = np.array([rentang_k[-1], daftar_inertia[-1]], dtype=float)
+    jarak_siku = []
+    for k_val, iner_val in zip(rentang_k, daftar_inertia):
+        p = np.array([k_val, iner_val], dtype=float)
+        dist = float(np.abs((p2[0] - p1[0]) * (p1[1] - p[1]) - (p2[1] - p1[1]) * (p1[0] - p[0])) / np.linalg.norm(p2 - p1))
+        jarak_siku.append(dist)
+
+    k_elbow = rentang_k[int(np.argmax(jarak_siku))]
+    k_silhouette = rentang_k[int(np.argmax(daftar_silhouette))]
+
+    penurunan_inertia = [None] + [
+        round(daftar_inertia[i - 1] - daftar_inertia[i], 4)
+        for i in range(1, len(daftar_inertia))
+    ]
+
+    keterangan = []
+    for k_val in rentang_k:
+        label_ket = []
+        if k_val == k_elbow:
+            label_ket.append("Titik Elbow (Siku)")
+        if k_val == k_silhouette:
+            label_ket.append("Silhouette Tertinggi")
+        keterangan.append(" & ".join(label_ket) if label_ket else "-")
+
+    df_eval = pd.DataFrame(
+        {
+            "Jumlah Klaster (K)": rentang_k,
+            "Inertia (WCSS)": [round(v, 4) for v in daftar_inertia],
+            "Penurunan Inertia": penurunan_inertia,
+            "Silhouette Score": [round(v, 4) for v in daftar_silhouette],
+            "Keterangan": keterangan,
+        }
+    )
+
+    return {
+        "df_eval": df_eval,
+        "k_elbow": k_elbow,
+        "k_silhouette": k_silhouette,
+        "best_silhouette": max(daftar_silhouette),
+        "elbow_inertia": daftar_inertia[int(np.argmax(jarak_siku))],
+    }
+
+
+@st.cache_resource
 def latih_model_kmeans(data: pd.DataFrame, n_clusters: int):
     """Melatih model K-Means Clustering sesuai alur Bab 6 buku referensi."""
     X = data[FITUR_PENGELUARAN].copy()
@@ -276,19 +349,7 @@ def latih_model_kmeans(data: pd.DataFrame, n_clusters: int):
     kmeans.fit(X_train_norm)
 
     sil_score = silhouette_score(X_train_norm, kmeans.labels_, metric="euclidean")
-
-    # Evaluasi rentang K = 2 sampai 7 untuk menentukan klaster optimal
-    rentang_k = list(range(2, 8))
-    daftar_skor = []
-    for k in rentang_k:
-        km_temp = KMeans(n_clusters=k, random_state=0, n_init="auto").fit(X_train_norm)
-        daftar_skor.append(
-            silhouette_score(X_train_norm, km_temp.labels_, metric="euclidean")
-        )
-
-    df_eval_k = pd.DataFrame(
-        {"Jumlah Klaster (K)": rentang_k, "Silhouette Score": daftar_skor}
-    )
+    eval_k = evaluasi_rentang_k(data, k_max=7, metode_scaling="Normalisasi L2")
 
     df_train_cluster = X_train.copy()
     df_train_cluster["Cluster"] = kmeans.labels_.astype(str)
@@ -303,7 +364,7 @@ def latih_model_kmeans(data: pd.DataFrame, n_clusters: int):
         "X_train_norm": X_train_norm,
         "X_test_norm": X_test_norm,
         "silhouette": sil_score,
-        "df_eval_k": df_eval_k,
+        "df_eval_k": eval_k["df_eval"],
         "df_train_cluster": df_train_cluster,
     }
 
@@ -444,7 +505,19 @@ def halaman_beranda():
     )
 
     if df is not None:
-        col1, col2, col3, col4 = st.columns(4)
+        hasil_svm = latih_model_klasifikasi(df, "svm")
+        hasil_dt = latih_model_klasifikasi(df, "dt")
+        hasil_rf = latih_model_klasifikasi(df, "rf")
+        hasil_nb = latih_model_klasifikasi(df, "nb")
+
+        akurasi_terbaik = max(
+            hasil_svm["accuracy"],
+            hasil_dt["accuracy"],
+            hasil_rf["accuracy"],
+            hasil_nb["accuracy"],
+        )
+
+        col1, col2, col3, col4, col5 = st.columns(5)
 
         with col1:
             st.metric("Jumlah Data", f"{len(df):,}")
@@ -457,6 +530,22 @@ def halaman_beranda():
 
         with col4:
             st.metric("Data Duplikat", int(df.duplicated().sum()))
+
+        with col5:
+            st.metric("Akurasi Terbaik", f"{akurasi_terbaik * 100:.2f}%")
+
+        st.divider()
+
+        st.subheader("Ringkasan Akurasi Model Klasifikasi")
+        a1, a2, a3, a4 = st.columns(4)
+        with a1:
+            st.metric("Akurasi SVM", f"{hasil_svm['accuracy'] * 100:.2f}%")
+        with a2:
+            st.metric("Akurasi Decision Tree", f"{hasil_dt['accuracy'] * 100:.2f}%")
+        with a3:
+            st.metric("Akurasi Random Forest", f"{hasil_rf['accuracy'] * 100:.2f}%")
+        with a4:
+            st.metric("Akurasi Naïve Bayes", f"{hasil_nb['accuracy'] * 100:.2f}%")
 
         st.divider()
 
@@ -482,14 +571,14 @@ def halaman_beranda():
             kartu_langkah(
                 "3. Visualisasi",
                 "Grafik Plotly, Matplotlib, dan Altair untuk "
-                "mengeksplorasi pengeluaran pelanggan.",
+                "mengeksplorasi distribusi normal pengeluaran pelanggan.",
             )
 
         with k4:
             kartu_langkah(
                 "4. Machine Learning",
                 "Klasifikasi (SVM, Decision Tree, Random Forest, Naive Bayes) "
-                "dan Clustering (K-Means).",
+                "dan Clustering (K-Means, Elbow & Silhouette).",
             )
 
         st.divider()
@@ -500,7 +589,7 @@ def halaman_beranda():
     else:
         st.error(
             f"File {NAMA_FILE} tidak ditemukan. "
-            "Letakkan file CSV di folder yang sama dengan streamlit.py."
+            "Letakkan file CSV di folder yang sama dengan streamlit_2.py."
         )
 
 
@@ -612,28 +701,63 @@ def halaman_grafik():
 
         st.subheader(f"Grafik Pengeluaran {atribut}")
 
+        df_30 = (
+            df.head(30)
+            .reset_index()
+            .rename(columns={"index": "Data Pelanggan"})
+        )
+
         fig_bar = px.bar(
-            df.head(30),
-            x=df.head(30).index,
+            df_30,
+            x="Data Pelanggan",
             y=atribut,
             title=f"Pengeluaran {atribut} pada 30 Data Pertama",
-            labels={"index": "Data Pelanggan", atribut: "Jumlah Pengeluaran"},
+        )
+        fig_bar.update_layout(
+            xaxis_title="Data Pelanggan",
+            yaxis_title=atribut,
         )
 
         st.plotly_chart(fig_bar, use_container_width=True)
 
         st.divider()
 
-        st.subheader("Distribusi Pengeluaran")
+        st.subheader(f"Distribusi Normal (Kurva Lonceng) - {atribut}")
 
-        fig_hist = px.histogram(
-            df,
-            x=atribut,
-            nbins=30,
-            title=f"Distribusi Pengeluaran {atribut}",
+        mu = float(df[atribut].mean())
+        sigma = float(df[atribut].std())
+        x_bell = np.linspace(mu - 4 * sigma, mu + 4 * sigma, 300)
+        y_bell = (1 / (sigma * np.sqrt(2 * np.pi))) * np.exp(
+            -0.5 * ((x_bell - mu) / sigma) ** 2
         )
 
-        st.plotly_chart(fig_hist, use_container_width=True)
+        fig_dist = go.Figure()
+        fig_dist.add_trace(
+            go.Scatter(
+                x=x_bell,
+                y=y_bell,
+                mode="lines",
+                fill="tozeroy",
+                name=f"Kurva Normal {atribut}",
+                line=dict(color="#2563EB", width=3),
+                fillcolor="rgba(37, 99, 235, 0.25)",
+            )
+        )
+        fig_dist.add_vline(
+            x=mu,
+            line_dash="dash",
+            line_color="#DC2626",
+            annotation_text=f"Mean (μ) = {mu:,.2f}",
+            annotation_position="top right",
+        )
+        fig_dist.update_layout(
+            title=f"Kurva Distribusi Normal (Bell Curve) - {atribut}",
+            xaxis_title=atribut,
+            yaxis_title="Kepadatan Probabilitas (Density)",
+            showlegend=False,
+        )
+
+        st.plotly_chart(fig_dist, use_container_width=True)
 
         st.divider()
 
@@ -658,11 +782,21 @@ def halaman_grafik():
 
         fig, ax = plt.subplots(figsize=(10, 5))
 
-        ax.hist(df[atribut], bins=30)
+        ax.plot(x_bell, y_bell, color="#2563EB", linewidth=2.5, label="Kurva Normal")
+        ax.fill_between(x_bell, y_bell, color="#2563EB", alpha=0.25)
+        ax.axvline(
+            mu,
+            color="#DC2626",
+            linestyle="--",
+            linewidth=1.5,
+            label=f"Mean (μ) = {mu:,.2f}",
+        )
 
-        ax.set_title(f"Histogram {atribut}")
-        ax.set_xlabel("Jumlah Pengeluaran")
-        ax.set_ylabel("Frekuensi")
+        ax.set_title(f"Kurva Distribusi Normal {atribut}")
+        ax.set_xlabel(atribut)
+        ax.set_ylabel("Kepadatan Probabilitas (Density)")
+        ax.legend()
+        ax.grid(alpha=0.25)
 
         st.pyplot(fig)
         plt.close(fig)
@@ -679,7 +813,7 @@ def halaman_grafik():
             .mark_line()
             .encode(
                 x="Pelanggan:Q",
-                y=alt.Y(f"{atribut}:Q"),
+                y=alt.Y(f"{atribut}:Q", title=atribut),
                 tooltip=["Pelanggan", atribut],
             )
             .properties(
@@ -1087,7 +1221,7 @@ def halaman_tentang_dataset():
               * **Bab 3:** Support Vector Machine (SVM)
               * **Bab 4:** Decision Tree (C4.5)
               * **Bab 5:** Random Forest
-              * **Bab 6:** K-Means Clustering
+              * **Bab 6:** K-Means Clustering (Elbow Method & Silhouette Score)
               * **Bab 7:** Naïve Bayes
             """
         )
@@ -1105,19 +1239,60 @@ def halaman_tentang_dataset():
 
     st.subheader("Penjelasan Atribut")
 
-    penjelasan = {
-        "Channel": "Jenis saluran pelanggan (1 = Horeca, 2 = Retail).",
-        "Region": "Wilayah pelanggan (1 = Lisbon, 2 = Oporto, 3 = Lainnya).",
-        "Fresh": "Pengeluaran untuk produk segar.",
-        "Milk": "Pengeluaran untuk produk susu.",
-        "Grocery": "Pengeluaran untuk bahan kebutuhan sehari-hari.",
-        "Frozen": "Pengeluaran untuk produk beku.",
-        "Detergents_Paper": "Pengeluaran untuk deterjen dan produk kertas.",
-        "Delicassen": "Pengeluaran untuk produk delicatessen.",
-    }
+    df_penjelasan_atribut = pd.DataFrame(
+        [
+            {
+                "No": 1,
+                "Nama Atribut": "Channel",
+                "Tipe Data": "Kategorikal (Integer)",
+                "Keterangan": "Jenis saluran pelanggan (1 = Horeca, 2 = Retail).",
+            },
+            {
+                "No": 2,
+                "Nama Atribut": "Region",
+                "Tipe Data": "Kategorikal (Integer)",
+                "Keterangan": "Wilayah pelanggan (1 = Lisbon, 2 = Oporto, 3 = Wilayah Lainnya).",
+            },
+            {
+                "No": 3,
+                "Nama Atribut": "Fresh",
+                "Tipe Data": "Numerik (Integer)",
+                "Keterangan": "Pengeluaran tahunan untuk produk segar.",
+            },
+            {
+                "No": 4,
+                "Nama Atribut": "Milk",
+                "Tipe Data": "Numerik (Integer)",
+                "Keterangan": "Pengeluaran tahunan untuk produk susu.",
+            },
+            {
+                "No": 5,
+                "Nama Atribut": "Grocery",
+                "Tipe Data": "Numerik (Integer)",
+                "Keterangan": "Pengeluaran tahunan untuk bahan kebutuhan sehari-hari.",
+            },
+            {
+                "No": 6,
+                "Nama Atribut": "Frozen",
+                "Tipe Data": "Numerik (Integer)",
+                "Keterangan": "Pengeluaran tahunan untuk produk beku.",
+            },
+            {
+                "No": 7,
+                "Nama Atribut": "Detergents_Paper",
+                "Tipe Data": "Numerik (Integer)",
+                "Keterangan": "Pengeluaran tahunan untuk deterjen dan produk kertas.",
+            },
+            {
+                "No": 8,
+                "Nama Atribut": "Delicassen",
+                "Tipe Data": "Numerik (Integer)",
+                "Keterangan": "Pengeluaran tahunan untuk produk delicatessen.",
+            },
+        ]
+    )
 
-    for kolom, keterangan in penjelasan.items():
-        st.write(f"**{kolom}:** {keterangan}")
+    st.dataframe(df_penjelasan_atribut, hide_index=True, use_container_width=True)
 
     st.divider()
 
@@ -1152,26 +1327,31 @@ def halaman_tentang_dataset():
             5. **Kesesuaian Pemodelan Machine Learning:** Perbedaan pola belanja yang kontras antar-kategori menjadikan dataset ini sangat efektif untuk **klasifikasi tipe pelanggan (`Channel`)** menggunakan algoritma SVM, Decision Tree, Random Forest, maupun Naïve Bayes, serta **segmentasi pelanggan** dengan K-Means Clustering.
             """
         )
-# ==================================================
-# 14. BAB 3 - SUPPORT VECTOR MACHINE (SVM)
-# ==================================================
-def halaman_bab3_svm():
-    st.title("Bab 3 - Support Vector Machine (SVM)")
-    st.caption(
-        "Klasifikasi Tipe Pelanggan (Horeca vs Retail) menggunakan Support Vector Machine"
-    )
 
-    if df is None:
-        st.error(f"File {NAMA_FILE} tidak ditemukan.")
-        return
 
-    hasil_svm = latih_model_klasifikasi(df, "svm")
+# ==================================================
+# 14. TAMPILAN DETAIL MASING-MASING ALGORITMA ML
+# ==================================================
+def render_tampilan_klasifikasi(
+    kode_model: str,
+    nama_judul: str,
+    subjudul: str,
+    kode_konfigurasi: str,
+    skala_warna_cm: str,
+    nama_pickle: str,
+    kunci_form: str,
+    tampilkan_feature_importance: bool = False,
+):
+    """Menampilkan tab Dataset, Evaluasi, dan Prediksi untuk algoritma klasifikasi."""
+    st.subheader(nama_judul)
+    st.caption(subjudul)
+
+    hasil = latih_model_klasifikasi(df, kode_model)
 
     tab_dataset, tab_eval, tab_prediksi = st.tabs(
         ["Dataset", "Pelatihan & Evaluasi", "Prediksi"]
     )
 
-    # --- TAB 1: DATASET ---
     with tab_dataset:
         st.subheader("Dataset Klasifikasi Pelanggan")
         st.write(
@@ -1180,54 +1360,36 @@ def halaman_bab3_svm():
         )
         st.dataframe(df, use_container_width=True)
 
-        st.subheader("Ringkasan Dataset")
         c1, c2, c3 = st.columns(3)
-        with c1:
-            st.metric("Total Sampel", len(df))
-        with c2:
-            st.metric("Fitur Prediksi", len(FITUR_KLASIFIKASI))
-        with c3:
-            st.metric("Tipe Channel", df["Channel"].nunique())
+        c1.metric("Total Sampel", len(df))
+        c2.metric("Fitur Prediksi", len(FITUR_KLASIFIKASI))
+        c3.metric("Tipe Channel", df["Channel"].nunique())
 
         st.info(
             f"Distribusi Kelas Target: **Horeca (1)** = {(df['Channel'] == 1).sum()} data | "
             f"**Retail (2)** = {(df['Channel'] == 2).sum()} data."
         )
 
-    # --- TAB 2: PELATIHAN & EVALUASI ---
     with tab_eval:
         st.subheader("Pembagian Data (Train-Test Split)")
         col_tr, col_te = st.columns(2)
-        with col_tr:
-            st.metric("Data Training (70%)", f"{len(hasil_svm['X_train'])} data")
-        with col_te:
-            st.metric("Data Testing (30%)", f"{len(hasil_svm['X_test'])} data")
+        col_tr.metric("Data Training (70%)", f"{len(hasil['X_train'])} data")
+        col_te.metric("Data Testing (30%)", f"{len(hasil['X_test'])} data")
 
-        st.subheader("Konfigurasi Model SVM")
-        st.code(
-            """
-from sklearn.svm import SVC
-
-model = SVC(kernel="linear", probability=True, random_state=42)
-model.fit(X_train, y_train)
-            """.strip(),
-            language="python",
-        )
+        st.subheader("Konfigurasi Model")
+        st.code(kode_konfigurasi.strip(), language="python")
 
         st.divider()
 
         st.subheader("Hasil Evaluasi Model")
         m1, m2, m3 = st.columns(3)
-        with m1:
-            st.metric("Akurasi", f"{hasil_svm['accuracy'] * 100:.2f}%")
-        with m2:
-            st.metric("Precision", f"{hasil_svm['precision'] * 100:.2f}%")
-        with m3:
-            st.metric("Recall", f"{hasil_svm['recall'] * 100:.2f}%")
+        m1.metric("Akurasi", f"{hasil['accuracy'] * 100:.2f}%")
+        m2.metric("Precision", f"{hasil['precision'] * 100:.2f}%")
+        m3.metric("Recall", f"{hasil['recall'] * 100:.2f}%")
 
         st.subheader("Classification Report")
         st.dataframe(
-            hasil_svm["report_df"].style.format(
+            hasil["report_df"].style.format(
                 {
                     "precision": "{:.4f}",
                     "recall": "{:.4f}",
@@ -1238,210 +1400,54 @@ model.fit(X_train, y_train)
             use_container_width=True,
         )
 
+        if tampilkan_feature_importance:
+            st.subheader("Tingkat Kepentingan Fitur (Feature Importance)")
+            df_imp = pd.DataFrame(
+                {
+                    "Fitur": FITUR_KLASIFIKASI,
+                    "Importance": hasil["model"].feature_importances_,
+                }
+            ).sort_values("Importance", ascending=False)
+            fig_imp = px.bar(
+                df_imp,
+                x="Fitur",
+                y="Importance",
+                color="Fitur",
+                title="Kontribusi Setiap Fitur pada Random Forest",
+            )
+            st.plotly_chart(fig_imp, use_container_width=True)
+
         st.divider()
 
         st.subheader("Confusion Matrix")
-        cm = hasil_svm["cm"]
         fig_cm = px.imshow(
-            cm,
+            hasil["cm"],
             text_auto=True,
             x=["Prediksi Horeca (1)", "Prediksi Retail (2)"],
             y=["Aktual Horeca (1)", "Aktual Retail (2)"],
-            color_continuous_scale="Blues",
+            color_continuous_scale=skala_warna_cm,
             labels=dict(x="Label Prediksi", y="Label Aktual", color="Jumlah Data"),
-            title="Confusion Matrix Model SVM (Data Testing = 132)",
+            title=f"Confusion Matrix {nama_judul} (Data Testing = {len(hasil['X_test'])})",
         )
         st.plotly_chart(fig_cm, use_container_width=True)
 
         st.subheader("Simpan & Unduh Model Pickle")
-        st.write(
-            "Model SVM yang telah dilatih disimpan dalam format pickle (`svm_pickle.pkl`)."
-        )
         simpan_dan_tombol_unduh_pickle(
-            hasil_svm["model"],
-            "svm_pickle.pkl",
-            "Unduh Model svm_pickle.pkl",
+            hasil["model"],
+            nama_pickle,
+            f"Unduh Model {nama_pickle}",
         )
 
-    # --- TAB 3: PREDIKSI ---
     with tab_prediksi:
-        render_form_prediksi_channel(hasil_svm["model"], kunci_form="form_prediksi_svm")
+        render_form_prediksi_channel(hasil["model"], kunci_form=kunci_form)
 
 
-# ==================================================
-# 15. LANJUTAN BAB 4 - DECISION TREE (C4.5)
-# ==================================================
-def halaman_bab4_dt():
-    st.title("Bab 4 - Decision Tree (C4.5)")
-    st.caption(
-        "Klasifikasi Tipe Pelanggan menggunakan Decision Tree (Criterion: Entropy)"
-    )
-
-    if df is None:
-        st.error(f"File {NAMA_FILE} tidak ditemukan.")
-        return
-
-    hasil_dt = latih_model_klasifikasi(df, "dt")
-
-    tab1, tab2, tab3 = st.tabs(["Dataset", "Pelatihan & Evaluasi", "Prediksi"])
-
-    with tab1:
-        st.subheader("Dataset untuk Klasifikasi Decision Tree")
-        st.dataframe(df, use_container_width=True)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Total Sampel", len(df))
-        c2.metric("Fitur Prediksi", len(FITUR_KLASIFIKASI))
-        c3.metric("Tipe Channel", df["Channel"].nunique())
-
-    with tab2:
-        st.subheader("Pembagian Data & Konfigurasi Model")
-        c_tr, c_te = st.columns(2)
-        c_tr.metric("Data Training (70%)", f"{len(hasil_dt['X_train'])} data")
-        c_te.metric("Data Testing (30%)", f"{len(hasil_dt['X_test'])} data")
-
-        st.code(
-            """
-from sklearn.tree import DecisionTreeClassifier
-
-model = DecisionTreeClassifier(criterion="entropy", random_state=42)
-model.fit(X_train, y_train)
-            """.strip(),
-            language="python",
-        )
-
-        st.subheader("Hasil Evaluasi Model")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Akurasi", f"{hasil_dt['accuracy'] * 100:.2f}%")
-        m2.metric("Precision", f"{hasil_dt['precision'] * 100:.2f}%")
-        m3.metric("Recall", f"{hasil_dt['recall'] * 100:.2f}%")
-
-        st.subheader("Classification Report")
-        st.dataframe(
-            hasil_dt["report_df"].style.format("{:.4f}"), use_container_width=True
-        )
-
-        st.subheader("Confusion Matrix")
-        fig_cm = px.imshow(
-            hasil_dt["cm"],
-            text_auto=True,
-            x=["Prediksi Horeca (1)", "Prediksi Retail (2)"],
-            y=["Aktual Horeca (1)", "Aktual Retail (2)"],
-            color_continuous_scale="Greens",
-            title="Confusion Matrix Model Decision Tree",
-        )
-        st.plotly_chart(fig_cm, use_container_width=True)
-
-        simpan_dan_tombol_unduh_pickle(
-            hasil_dt["model"],
-            "dt_pickle.pkl",
-            "Unduh Model dt_pickle.pkl",
-        )
-
-    with tab3:
-        render_form_prediksi_channel(hasil_dt["model"], kunci_form="form_prediksi_dt")
-
-
-# ==================================================
-# 16. LANJUTAN BAB 5 - RANDOM FOREST
-# ==================================================
-def halaman_bab5_rf():
-    st.title("Bab 5 - Random Forest")
-    st.caption(
-        "Klasifikasi Tipe Pelanggan menggunakan Ensemble Random Forest (n_estimators=40)"
-    )
-
-    if df is None:
-        st.error(f"File {NAMA_FILE} tidak ditemukan.")
-        return
-
-    hasil_rf = latih_model_klasifikasi(df, "rf")
-
-    tab1, tab2, tab3 = st.tabs(["Dataset", "Pelatihan & Evaluasi", "Prediksi"])
-
-    with tab1:
-        st.subheader("Dataset untuk Klasifikasi Random Forest")
-        st.dataframe(df, use_container_width=True)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Total Sampel", len(df))
-        c2.metric("Fitur Prediksi", len(FITUR_KLASIFIKASI))
-        c3.metric("Tipe Channel", df["Channel"].nunique())
-
-    with tab2:
-        st.subheader("Pembagian Data & Konfigurasi Model")
-        c_tr, c_te = st.columns(2)
-        c_tr.metric("Data Training (70%)", f"{len(hasil_rf['X_train'])} data")
-        c_te.metric("Data Testing (30%)", f"{len(hasil_rf['X_test'])} data")
-
-        st.code(
-            """
-from sklearn.ensemble import RandomForestClassifier
-
-model = RandomForestClassifier(n_estimators=40, random_state=42)
-model.fit(X_train, y_train)
-            """.strip(),
-            language="python",
-        )
-
-        st.subheader("Hasil Evaluasi Model")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Akurasi", f"{hasil_rf['accuracy'] * 100:.2f}%")
-        m2.metric("Precision", f"{hasil_rf['precision'] * 100:.2f}%")
-        m3.metric("Recall", f"{hasil_rf['recall'] * 100:.2f}%")
-
-        st.subheader("Classification Report")
-        st.dataframe(
-            hasil_rf["report_df"].style.format("{:.4f}"), use_container_width=True
-        )
-
-        st.subheader("Tingkat Kepentingan Fitur (Feature Importance)")
-        df_imp = pd.DataFrame(
-            {
-                "Fitur": FITUR_KLASIFIKASI,
-                "Importance": hasil_rf["model"].feature_importances_,
-            }
-        ).sort_values("Importance", ascending=False)
-        fig_imp = px.bar(
-            df_imp,
-            x="Fitur",
-            y="Importance",
-            color="Fitur",
-            title="Kontribusi Setiap Fitur pada Random Forest",
-        )
-        st.plotly_chart(fig_imp, use_container_width=True)
-
-        st.subheader("Confusion Matrix")
-        fig_cm = px.imshow(
-            hasil_rf["cm"],
-            text_auto=True,
-            x=["Prediksi Horeca (1)", "Prediksi Retail (2)"],
-            y=["Aktual Horeca (1)", "Aktual Retail (2)"],
-            color_continuous_scale="Purples",
-            title="Confusion Matrix Model Random Forest",
-        )
-        st.plotly_chart(fig_cm, use_container_width=True)
-
-        simpan_dan_tombol_unduh_pickle(
-            hasil_rf["model"],
-            "rf_pickle.pkl",
-            "Unduh Model rf_pickle.pkl",
-        )
-
-    with tab3:
-        render_form_prediksi_channel(hasil_rf["model"], kunci_form="form_prediksi_rf")
-
-
-# ==================================================
-# 17. LANJUTAN BAB 6 - K-MEANS CLUSTERING
-# ==================================================
-def halaman_bab6_kmeans():
-    st.title("Bab 6 - K-Means Clustering")
+def render_tampilan_kmeans():
+    """Menampilkan tab Dataset, Evaluasi, dan Prediksi Klaster untuk K-Means Clustering."""
+    st.subheader("Bab 6 - K-Means Clustering")
     st.caption(
         "Segmentasi Pelanggan Grosir (Unsupervised Learning) berdasarkan Pola Pengeluaran"
     )
-
-    if df is None:
-        st.error(f"File {NAMA_FILE} tidak ditemukan.")
-        return
 
     jumlah_k = st.slider(
         "Pilih Jumlah Klaster (K):", min_value=2, max_value=7, value=3
@@ -1462,10 +1468,11 @@ def halaman_bab6_kmeans():
 
     with tab2:
         st.subheader("Normalisasi & Konfigurasi Model K-Means")
-        c_tr, c_te, c_sil = st.columns(3)
+        c_tr, c_te, c_sil, c_iner = st.columns(4)
         c_tr.metric("Data Training (70%)", f"{len(hasil_km['X_train'])} data")
         c_te.metric("Data Testing (30%)", f"{len(hasil_km['X_test'])} data")
         c_sil.metric("Silhouette Score", f"{hasil_km['silhouette']:.4f}")
+        c_iner.metric("Inertia (WCSS)", f"{hasil_km['model'].inertia_:.2f}")
 
         st.code(
             f"""
@@ -1479,15 +1486,26 @@ kmeans.fit(X_train_norm)
             language="python",
         )
 
-        st.subheader("Evaluasi Jumlah Klaster Terbaik (K = 2 sampai 7)")
-        fig_eval = px.line(
-            hasil_km["df_eval_k"],
-            x="Jumlah Klaster (K)",
-            y="Silhouette Score",
-            markers=True,
-            title="Perbandingan Silhouette Score pada Rentang K = 2..7",
-        )
-        st.plotly_chart(fig_eval, use_container_width=True)
+        col_el, col_sil = st.columns(2)
+        with col_el:
+            fig_elbow = px.line(
+                hasil_km["df_eval_k"],
+                x="Jumlah Klaster (K)",
+                y="Inertia (WCSS)",
+                markers=True,
+                title="Elbow Method (Inertia vs K)",
+            )
+            st.plotly_chart(fig_elbow, use_container_width=True)
+
+        with col_sil:
+            fig_eval = px.line(
+                hasil_km["df_eval_k"],
+                x="Jumlah Klaster (K)",
+                y="Silhouette Score",
+                markers=True,
+                title="Silhouette Score vs K",
+            )
+            st.plotly_chart(fig_eval, use_container_width=True)
 
         st.subheader("Visualisasi Sebaran Klaster (Grocery vs Fresh)")
         fig_scatter = px.scatter(
@@ -1521,17 +1539,29 @@ kmeans.fit(X_train_norm)
             col1, col2, col3 = st.columns(3)
             with col1:
                 fresh = st.number_input(
-                    "Fresh", min_value=0.0, value=float(round(df["Fresh"].mean(), 2)), step=100.0
+                    "Fresh",
+                    min_value=0.0,
+                    value=float(round(df["Fresh"].mean(), 2)),
+                    step=100.0,
                 )
                 milk = st.number_input(
-                    "Milk", min_value=0.0, value=float(round(df["Milk"].mean(), 2)), step=100.0
+                    "Milk",
+                    min_value=0.0,
+                    value=float(round(df["Milk"].mean(), 2)),
+                    step=100.0,
                 )
             with col2:
                 grocery = st.number_input(
-                    "Grocery", min_value=0.0, value=float(round(df["Grocery"].mean(), 2)), step=100.0
+                    "Grocery",
+                    min_value=0.0,
+                    value=float(round(df["Grocery"].mean(), 2)),
+                    step=100.0,
                 )
                 frozen = st.number_input(
-                    "Frozen", min_value=0.0, value=float(round(df["Frozen"].mean(), 2)), step=100.0
+                    "Frozen",
+                    min_value=0.0,
+                    value=float(round(df["Frozen"].mean(), 2)),
+                    step=100.0,
                 )
             with col3:
                 detergents = st.number_input(
@@ -1559,80 +1589,213 @@ kmeans.fit(X_train_norm)
 
 
 # ==================================================
-# 18. LANJUTAN BAB 7 - NAIVE BAYES
+# 15. MENU GABUNGAN ALGORITMA MACHINE LEARNING
 # ==================================================
-def halaman_bab7_nb():
-    st.title("Bab 7 - Naïve Bayes")
+def halaman_machine_learning():
+    st.title("Algoritma Machine Learning")
     st.caption(
-        "Klasifikasi Tipe Pelanggan menggunakan Gaussian Naïve Bayes"
+        "Pilih algoritma Machine Learning untuk pelatihan, evaluasi, dan prediksi pelanggan grosir"
     )
 
     if df is None:
         st.error(f"File {NAMA_FILE} tidak ditemukan.")
         return
 
-    hasil_nb = latih_model_klasifikasi(df, "nb")
+    daftar_algoritma = [
+        "Support Vector Machine (SVM) - Bab 3",
+        "Decision Tree (C4.5) - Bab 4",
+        "Random Forest - Bab 5",
+        "K-Means Clustering - Bab 6",
+        "Naïve Bayes - Bab 7",
+    ]
 
-    tab1, tab2, tab3 = st.tabs(["Dataset", "Pelatihan & Evaluasi", "Prediksi"])
+    algoritma_dipilih = st.selectbox(
+        "Pilih Algoritma Machine Learning:",
+        daftar_algoritma,
+    )
 
-    with tab1:
-        st.subheader("Dataset untuk Klasifikasi Naïve Bayes")
-        st.dataframe(df, use_container_width=True)
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Total Sampel", len(df))
-        c2.metric("Fitur Prediksi", len(FITUR_KLASIFIKASI))
-        c3.metric("Tipe Channel", df["Channel"].nunique())
+    st.divider()
 
-    with tab2:
-        st.subheader("Pembagian Data & Konfigurasi Model")
-        c_tr, c_te = st.columns(2)
-        c_tr.metric("Data Training (70%)", f"{len(hasil_nb['X_train'])} data")
-        c_te.metric("Data Testing (30%)", f"{len(hasil_nb['X_test'])} data")
+    if algoritma_dipilih == "Support Vector Machine (SVM) - Bab 3":
+        render_tampilan_klasifikasi(
+            kode_model="svm",
+            nama_judul="Bab 3 - Support Vector Machine (SVM)",
+            subjudul="Klasifikasi Tipe Pelanggan (Horeca vs Retail) menggunakan Support Vector Machine",
+            kode_konfigurasi="""
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVC
 
-        st.code(
-            """
+model = make_pipeline(StandardScaler(), SVC(kernel="linear", probability=True, random_state=42))
+model.fit(X_train, y_train)
+            """,
+            skala_warna_cm="Blues",
+            nama_pickle="svm_pickle.pkl",
+            kunci_form="form_prediksi_svm",
+        )
+
+    elif algoritma_dipilih == "Decision Tree (C4.5) - Bab 4":
+        render_tampilan_klasifikasi(
+            kode_model="dt",
+            nama_judul="Bab 4 - Decision Tree (C4.5)",
+            subjudul="Klasifikasi Tipe Pelanggan menggunakan Decision Tree (Criterion: Entropy)",
+            kode_konfigurasi="""
+from sklearn.tree import DecisionTreeClassifier
+
+model = DecisionTreeClassifier(criterion="entropy", random_state=42)
+model.fit(X_train, y_train)
+            """,
+            skala_warna_cm="Greens",
+            nama_pickle="dt_pickle.pkl",
+            kunci_form="form_prediksi_dt",
+        )
+
+    elif algoritma_dipilih == "Random Forest - Bab 5":
+        render_tampilan_klasifikasi(
+            kode_model="rf",
+            nama_judul="Bab 5 - Random Forest",
+            subjudul="Klasifikasi Tipe Pelanggan menggunakan Ensemble Random Forest (n_estimators=40)",
+            kode_konfigurasi="""
+from sklearn.ensemble import RandomForestClassifier
+
+model = RandomForestClassifier(n_estimators=40, random_state=42)
+model.fit(X_train, y_train)
+            """,
+            skala_warna_cm="Purples",
+            nama_pickle="rf_pickle.pkl",
+            kunci_form="form_prediksi_rf",
+            tampilkan_feature_importance=True,
+        )
+
+    elif algoritma_dipilih == "K-Means Clustering - Bab 6":
+        render_tampilan_kmeans()
+
+    elif algoritma_dipilih == "Naïve Bayes - Bab 7":
+        render_tampilan_klasifikasi(
+            kode_model="nb",
+            nama_judul="Bab 7 - Naïve Bayes",
+            subjudul="Klasifikasi Tipe Pelanggan menggunakan Gaussian Naïve Bayes",
+            kode_konfigurasi="""
 from sklearn.naive_bayes import GaussianNB
 
 model = GaussianNB()
 model.fit(X_train, y_train)
-            """.strip(),
-            language="python",
+            """,
+            skala_warna_cm="Oranges",
+            nama_pickle="bayes_pickle.pkl",
+            kunci_form="form_prediksi_nb",
         )
-
-        st.subheader("Hasil Evaluasi Model")
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Akurasi", f"{hasil_nb['accuracy'] * 100:.2f}%")
-        m2.metric("Precision", f"{hasil_nb['precision'] * 100:.2f}%")
-        m3.metric("Recall", f"{hasil_nb['recall'] * 100:.2f}%")
-
-        st.subheader("Classification Report")
-        st.dataframe(
-            hasil_nb["report_df"].style.format("{:.4f}"), use_container_width=True
-        )
-
-        st.subheader("Confusion Matrix")
-        fig_cm = px.imshow(
-            hasil_nb["cm"],
-            text_auto=True,
-            x=["Prediksi Horeca (1)", "Prediksi Retail (2)"],
-            y=["Aktual Horeca (1)", "Aktual Retail (2)"],
-            color_continuous_scale="Oranges",
-            title="Confusion Matrix Model Gaussian Naïve Bayes",
-        )
-        st.plotly_chart(fig_cm, use_container_width=True)
-
-        simpan_dan_tombol_unduh_pickle(
-            hasil_nb["model"],
-            "bayes_pickle.pkl",
-            "Unduh Model bayes_pickle.pkl",
-        )
-
-    with tab3:
-        render_form_prediksi_channel(hasil_nb["model"], kunci_form="form_prediksi_nb")
 
 
 # ==================================================
-# 19. NAVIGASI SIDEBAR DAN FOOTER
+# 16. MENU PENENTUAN K (ELBOW METHOD & SILHOUETTE SCORE)
+# ==================================================
+def halaman_penentuan_k():
+    st.title("Penentuan K (Elbow Method & Silhouette Score)")
+    st.caption(
+        "Evaluasi jumlah klaster (K) optimal pada metode K-Means Clustering"
+    )
+
+    if df is None:
+        st.error(f"File {NAMA_FILE} tidak ditemukan.")
+        return
+
+    col_ctrl1, col_ctrl2 = st.columns(2)
+    with col_ctrl1:
+        k_max = st.slider(
+            "Rentang Maksimal Jumlah Klaster (K):",
+            min_value=4,
+            max_value=10,
+            value=8,
+        )
+    with col_ctrl2:
+        metode_scaling = st.selectbox(
+            "Metode Pra-pemrosesan Fitur:",
+            ["Normalisasi L2", "StandardScaler"],
+            index=0,
+        )
+
+    hasil_eval = evaluasi_rentang_k(
+        df, k_max=k_max, metode_scaling=metode_scaling
+    )
+    df_eval = hasil_eval["df_eval"]
+
+    st.divider()
+
+    m1, m2, m3 = st.columns(3)
+    with m1:
+        st.metric("K Optimal (Elbow Method)", f"K = {hasil_eval['k_elbow']}")
+    with m2:
+        st.metric(
+            "K Optimal (Silhouette Tertinggi)",
+            f"K = {hasil_eval['k_silhouette']}",
+        )
+    with m3:
+        st.metric(
+            "Silhouette Score Tertinggi",
+            f"{hasil_eval['best_silhouette']:.4f}",
+        )
+
+    st.divider()
+
+    col_g1, col_g2 = st.columns(2)
+
+    with col_g1:
+        st.subheader("1. Elbow Method (WCSS / Inertia)")
+        fig_elbow = px.line(
+            df_eval,
+            x="Jumlah Klaster (K)",
+            y="Inertia (WCSS)",
+            markers=True,
+            title="Grafik Elbow Method (Inertia vs Jumlah Klaster K)",
+        )
+        fig_elbow.update_traces(line=dict(color="#2563EB", width=3), marker=dict(size=9))
+        fig_elbow.add_vline(
+            x=hasil_eval["k_elbow"],
+            line_dash="dash",
+            line_color="#DC2626",
+            annotation_text=f"Titik Elbow (K = {hasil_eval['k_elbow']})",
+            annotation_position="top right",
+        )
+        st.plotly_chart(fig_elbow, use_container_width=True)
+
+    with col_g2:
+        st.subheader("2. Silhouette Score")
+        fig_sil = px.line(
+            df_eval,
+            x="Jumlah Klaster (K)",
+            y="Silhouette Score",
+            markers=True,
+            title="Grafik Silhouette Score vs Jumlah Klaster K",
+        )
+        fig_sil.update_traces(line=dict(color="#059669", width=3), marker=dict(size=9))
+        fig_sil.add_vline(
+            x=hasil_eval["k_silhouette"],
+            line_dash="dash",
+            line_color="#D97706",
+            annotation_text=f"Tertinggi (K = {hasil_eval['k_silhouette']})",
+            annotation_position="top right",
+        )
+        st.plotly_chart(fig_sil, use_container_width=True)
+
+    st.divider()
+
+    st.subheader("Tabel Perbandingan Elbow Method & Silhouette Score")
+    st.dataframe(df_eval, hide_index=True, use_container_width=True)
+
+    st.info(
+        f"**Interpretasi Penentuan K:**\n"
+        f"- **Elbow Method (WCSS/Inertia)** mengukur total jarak kuadrat setiap titik data ke pusat klasternya. "
+        f"Penurunan nilai Inertia mulai melandai (membentuk sudut siku) pada **K = {hasil_eval['k_elbow']}** "
+        f"(Inertia = **{hasil_eval['elbow_inertia']:.4f}**).\n"
+        f"- **Silhouette Score** mengukur seberapa baik setiap data berada di dalam klasternya sendiri dibandingkan klaster lain "
+        f"(rentang -1 hingga 1). Nilai tertinggi diperoleh pada **K = {hasil_eval['k_silhouette']}** "
+        f"dengan skor **{hasil_eval['best_silhouette']:.4f}**."
+    )
+
+
+# ==================================================
+# 17. NAVIGASI SIDEBAR DAN FOOTER
 # ==================================================
 halaman = st.navigation(
     {
@@ -1690,29 +1853,14 @@ halaman = st.navigation(
         ],
         "Machine Learning": [
             st.Page(
-                halaman_bab3_svm,
-                title="Bab 3 - SVM",
+                halaman_machine_learning,
+                title="Algoritma Machine Learning",
                 icon=":material/psychology:",
             ),
             st.Page(
-                halaman_bab4_dt,
-                title="Bab 4 - Decision Tree",
-                icon=":material/lan:",
-            ),
-            st.Page(
-                halaman_bab5_rf,
-                title="Bab 5 - Random Forest",
-                icon=":material/forest:",
-            ),
-            st.Page(
-                halaman_bab6_kmeans,
-                title="Bab 6 - K-Means",
-                icon=":material/bubble_chart:",
-            ),
-            st.Page(
-                halaman_bab7_nb,
-                title="Bab 7 - Naive Bayes",
-                icon=":material/analytics:",
+                halaman_penentuan_k,
+                title="Penentuan K (Elbow & Silhouette)",
+                icon=":material/tune:",
             ),
         ],
     }
